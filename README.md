@@ -59,7 +59,7 @@ guards), so a missing one causes no error, and no tasks.
 ![The replaced battery's task goes dormant in the Monitored section](docs/images/flow-2-monitored.png)
 
 > Screenshots are produced by the browser e2e tier driving the real stack, so they
-> always reflect current behaviour.
+> always reflect current behavior.
 
 ## How it works
 
