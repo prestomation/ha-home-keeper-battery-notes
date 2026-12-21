@@ -1516,6 +1516,42 @@ async def test_a_refused_list_never_drops_a_link_the_user_added(
     assert "home_keeper" in caplog.text and "extra keys not allowed" in caplog.text
 
 
+@pytest.mark.skipif(
+    HK_HAS_LINK_LIST, reason="Home Keeper 0.35.0 and later takes the parts list"
+)
+async def test_an_older_home_keeper_gets_the_one_link_fields(
+    hass: HomeAssistant,
+) -> None:
+    # The real schema of the older Home Keeper refuses ``parts`` with ``vol.Invalid``,
+    # before its handler runs. The glue then sends the 1-link fields.
+    hk = await async_setup_fake_home_keeper(hass)
+    entry = await _setup_glue(hass)
+    with pytest.raises(vol.Invalid, match="extra keys not allowed"):
+        await hass.services.async_call(
+            HK_DOMAIN,
+            "set_task_consumable",
+            {"task_id": "any", "parts": []},
+            blocking=True,
+        )
+    assert hk.link_calls == []
+
+    await _fire_typed_low(hass)
+    task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
+    (link,) = _links(task)
+    await entry.runtime_data._reconcile_stock({})  # unlinks
+
+    assert hk.link_calls == [
+        {
+            "task_id": task["id"],
+            "asset_id": link["asset_id"],
+            "part_id": link["part_id"],
+            "quantity": 2,
+        },
+        {"task_id": task["id"], "asset_id": None, "part_id": None},
+    ]
+    assert _links(hk.tasks[task["id"]]) == []
+
+
 async def test_a_refused_link_is_logged_and_keeps_the_chip(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
