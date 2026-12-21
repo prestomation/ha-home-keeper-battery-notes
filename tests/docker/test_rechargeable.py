@@ -14,6 +14,7 @@ Each test drives the real options flow, so the option itself is under test too.
 from __future__ import annotations
 
 import pytest
+from task_links import part_links
 
 RECHARGEABLE = "e2e_rechargeable_device"
 DISPOSABLE = "e2e_disposable_device"
@@ -90,10 +91,10 @@ def test_rechargeable_low_creates_a_charge_task(glue):
     # names the type, so the glue clears its own chip once the link is stored.
     other = glue.poll_glue_task(
         DISPOSABLE,
-        lambda t: bool(t and (t.get("source") or {}).get("part")) and not t.get("task_chips"),
+        lambda t: bool(part_links(t)) and not t.get("task_chips"),
         "was linked to its part and lost the glue chip",
     )
-    assert other["source"]["part"]["quantity"] == 1
+    assert [link["quantity"] for link in part_links(other)] == [1]
 
 
 def test_charge_task_logs_every_charge_on_one_task(glue):

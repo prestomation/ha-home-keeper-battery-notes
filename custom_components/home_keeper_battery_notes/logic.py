@@ -544,7 +544,7 @@ def plan_reconcile(
             existing
             and not isinstance(action, RecreateTask)
             and not existing.get("task_chips")
-            and _link_of(existing) is None
+            and not _links_of(existing)
         ):
             chip = build_battery_chip(
                 battery_type, battery_quantity, kind=task_kind(existing)
@@ -600,20 +600,41 @@ class LinkConsumable:
     """Link a replace task to its battery type (``home_keeper.set_task_consumable``).
 
     *quantity* is what one completion takes off the count: the number of cells the
-    device holds.
+    device holds. The service replaces the whole list of links, so *keep* carries the
+    links the user added, and the call sends them again.
     """
 
     task_id: str
     asset_id: str
     part_id: str
     quantity: float
+    keep: tuple[dict[str, Any], ...] = ()
+
+    @property
+    def parts(self) -> list[dict[str, Any]]:
+        """The full list of links to store on the task."""
+        ours = {
+            "asset_id": self.asset_id,
+            "part_id": self.part_id,
+            "quantity": self.quantity,
+        }
+        return [ours, *self.keep]
 
 
 @dataclass(frozen=True)
 class UnlinkConsumable:
-    """Drop a task's consumable link (``set_task_consumable`` with empty ids)."""
+    """Drop our consumable link from a task (``home_keeper.set_task_consumable``).
+
+    *keep* carries the links the user added, as in :class:`LinkConsumable`.
+    """
 
     task_id: str
+    keep: tuple[dict[str, Any], ...] = ()
+
+    @property
+    def parts(self) -> list[dict[str, Any]]:
+        """The full list of links to store on the task."""
+        return list(self.keep)
 
 
 StockAction = (
@@ -835,10 +856,38 @@ def _parts_differ(stored: list[dict[str, Any]], wanted: list[dict[str, Any]]) ->
     return False
 
 
-def _link_of(task: dict[str, Any]) -> dict[str, Any] | None:
-    """The consumable link on *task*, or ``None`` when it has none."""
-    link = (task.get("source") or {}).get("part")
-    return link if isinstance(link, dict) else None
+def _links_of(task: dict[str, Any]) -> list[dict[str, Any]]:
+    """The consumable links on *task*, in the order Home Keeper stores them.
+
+    Home Keeper 0.35.0 and later keeps a list in ``source["parts"]``. An older one
+    keeps 1 link in ``source["part"]``. The list wins when a task has both, as it does
+    in Home Keeper.
+    """
+    source = task.get("source") or {}
+    links = source["parts"] if "parts" in source else [source.get("part")]
+    if not isinstance(links, list):
+        return []
+    return [link for link in links if isinstance(link, dict)]
+
+
+def _split_links(
+    task: dict[str, Any], asset_id: str, part_id: str | None
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Split the links on *task* into ours and the ones to keep.
+
+    *part_id* is the part we want the task linked to, or ``None`` for no link. A link
+    to another appliance is the user's. On the battery appliance, the link to
+    *part_id* is ours. Without one, a single link there is ours: it names the battery
+    type from before a change. If there are more, the user added some, and nothing
+    shows which. Then all of them stay.
+    """
+    links = _links_of(task)
+    battery = [link for link in links if str(link.get("asset_id")) == asset_id]
+    ours = next(
+        (link for link in battery if str(link.get("part_id")) == part_id),
+        battery[0] if len(battery) == 1 else None,
+    )
+    return ours, [link for link in links if link is not ours]
 
 
 def _link_matches(
@@ -922,7 +971,8 @@ def plan_stock_reconcile(
     Then every replace task we own is linked to the part for its battery type, for as
     many cells as the device holds. A charge task is never linked, because a charged
     battery is not a spare taken out of the drawer. A task whose device or battery
-    type is gone keeps its count-free state: the link is dropped.
+    type is gone keeps its count-free state: the link is dropped. A link the user
+    added to the task stays as it is (see :func:`_split_links`).
 
     A linked task shows Home Keeper's part chip ("Takes 2 AAA"), which opens the
     part, so our own "2× AAA" chip would say the same thing twice. Once the link is
@@ -952,7 +1002,6 @@ def plan_stock_reconcile(
         battery_type_key(str(part.get("name") or "")): part for part in stored_parts
     }
     for task in our_tasks(tasks):
-        link = _link_of(task)
         device_id = task["source"][SOURCE_NS].get("device_id")
         record = devices.get(device_id)
         target = (
@@ -960,17 +1009,26 @@ def plan_stock_reconcile(
             if record is not None and task_kind(task) == KIND_REPLACE
             else None
         )
+        link, keep = _split_links(
+            task, asset_id, str(target[0]["id"]) if target else None
+        )
         if target is None:
             if link is not None:
-                actions.append(UnlinkConsumable(task["id"]))
+                actions.append(UnlinkConsumable(task["id"], tuple(keep)))
                 chip = _unlinked_chip(task, record, link, parts_by_id)
                 if chip and not task.get("task_chips"):
                     actions.append(UpdateChips(task["id"], device_id, [chip]))
             continue
         part, quantity = target
         part_id = str(part["id"])
+        if link is None and keep and "parts" not in task["source"]:
+            # A Home Keeper before 0.35.0 stores 1 link, and the user made this one.
+            # A link of ours would replace it.
+            continue
         if link is None or not _link_matches(link, asset_id, part_id, quantity):
-            actions.append(LinkConsumable(task["id"], asset_id, part_id, quantity))
+            actions.append(
+                LinkConsumable(task["id"], asset_id, part_id, quantity, tuple(keep))
+            )
         elif task.get("task_chips"):
             actions.append(UpdateChips(task["id"], device_id, []))
     return actions

@@ -125,6 +125,11 @@ which first shipped in Home Keeper 0.27.0b5 (ha-home-keeper#349). Two places sel
 the Home Keeper the tests run against: the `home-keeper` requirement in
 `requirements-test.txt` (the fake the integration tier uses) and `HK_REF` in
 `ci/fetch-upstreams.sh` (the real integration the docker tier installs). Both point at
-the same Home Keeper release tag, today `v0.27.0`, so a release of this glue is
+the same Home Keeper release tag, today `v0.39.0`, so a release of this glue is
 tested against a Home Keeper a user can install. Move them together, in one PR, and
 never to a branch or an unreleased commit.
+
+Home Keeper 0.35.0 changed the consumable links of a task from 1 `source["part"]` dict to
+a `source["parts"]` list. This glue reads and writes both shapes. The
+`integration-fake-oldest` job runs the integration tier against `v0.27.0`, the oldest
+supported version. Run it with `HK_REF=v0.27.0 bash ci/test-integration.sh`.

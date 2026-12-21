@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from task_links import part_links
 
 TODO = "todo.home_keeper_tasks"
 DEVICE = "e2e_battery_device"
@@ -151,10 +152,10 @@ def test_the_real_home_keeper_shows_our_managed_appliance(api):
     # The replacement task draws the 2 cells the device holds off that part.
     task = api.poll_glue_task(
         "e2e_stock_device",
-        lambda t: bool(t and (t.get("source") or {}).get("part")),
+        lambda t: bool(part_links(t)),
         "linked to the battery part",
     )
-    link = task["source"]["part"]
+    (link,) = part_links(task)
     assert link["asset_id"] == asset["id"]
     assert link["part_id"] == part["id"]
     assert link["quantity"] == 2

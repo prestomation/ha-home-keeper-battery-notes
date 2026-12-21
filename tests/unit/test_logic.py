@@ -1237,3 +1237,113 @@ def test_reconcile_recovery_of_a_replace_task_records_no_completion():
         tasks, {}, {"dev1"}, config_entry_id=CFG, name_template=TMPL
     )
     assert actions == [L.ClearTask("task_dev1", "dev1", False)]
+
+
+# ── battery stock: the list of links (Home Keeper 0.35.0 and later) ──────────
+_THEIRS = {"asset_id": "asset9", "part_id": "p9", "quantity": 3}
+
+
+def _list_task(*links, chips=()):
+    task = {**_task("d1"), "task_chips": list(chips)}
+    task["source"]["parts"] = list(links)
+    return task
+
+
+def _battery_link(part_id, quantity=2):
+    return {"asset_id": "asset1", "part_id": part_id, "quantity": quantity}
+
+
+def _two_type_asset():
+    return _asset(
+        [
+            _stored_part("p1", "AAA", notes=_AAA_NOTES),
+            _stored_part("p2", "AA", notes="Not used by any device", stock=4),
+        ]
+    )
+
+
+_FRONT_DOOR = {"d1": _device("Front door sensor", "AAA", 2)}
+
+
+def test_plan_reads_the_link_list():
+    asset = _two_type_asset()
+    assert _plan([asset], [_list_task(_battery_link("p1"))], _FRONT_DOOR) == []
+    chipped = _list_task(_battery_link("p1"), chips=[_AAA_CHIP])
+    assert _plan([asset], [chipped], _FRONT_DOOR) == [L.UpdateChips("task_d1", "d1", [])]
+
+
+def test_the_link_list_wins_over_an_old_link():
+    task = _list_task(_battery_link("p1"))
+    task["source"]["part"] = _battery_link("p2")
+    assert _plan([_two_type_asset()], [task], _FRONT_DOOR) == []
+
+
+def test_plan_survives_a_malformed_link_list():
+    for bad in (None, "p1", ["p1", None]):
+        task = _list_task()
+        task["source"]["parts"] = bad
+        assert _plan([_two_type_asset()], [task], _FRONT_DOOR) == [
+            L.LinkConsumable("task_d1", "asset1", "p1", 2)
+        ]
+
+
+def test_plan_adds_our_link_beside_a_link_the_user_added():
+    (action,) = _plan([_two_type_asset()], [_list_task(_THEIRS)], _FRONT_DOOR)
+    assert action == L.LinkConsumable("task_d1", "asset1", "p1", 2, (_THEIRS,))
+    assert action.parts == [_battery_link("p1"), _THEIRS]
+
+
+def test_plan_moves_our_link_when_the_type_changes():
+    task = _list_task(_THEIRS, _battery_link("p2"))
+    (action,) = _plan([_two_type_asset()], [task], _FRONT_DOOR)
+    assert action.parts == [_battery_link("p1"), _THEIRS]
+
+
+def test_plan_keeps_a_second_battery_type_the_user_added():
+    # A device with 2 battery types: we link 1 of them, and the user adds the other.
+    asset = _two_type_asset()
+    task = _list_task(_battery_link("p1"), _battery_link("p2", 1))
+    assert _plan([asset], [task], _FRONT_DOOR) == []
+    task = _list_task(_battery_link("p1", 1), _battery_link("p2", 1))
+    (action,) = _plan([asset], [task], _FRONT_DOOR)
+    assert action.parts == [_battery_link("p1"), _battery_link("p2", 1)]
+
+
+def test_plan_unlinks_only_our_link():
+    asset = _asset([_stored_part("p1", "AAA", notes="Not used by any device", stock=4)])
+    unlink, chip = _plan([asset], [_list_task(_THEIRS, _battery_link("p1"))], {})
+    assert unlink == L.UnlinkConsumable("task_d1", (_THEIRS,))
+    assert unlink.parts == [_THEIRS]
+    assert chip == L.UpdateChips("task_d1", "d1", [_AAA_CHIP])
+    assert _plan([asset], [_list_task(_THEIRS)], {}) == []
+
+
+def test_plan_unlinks_nothing_when_it_cannot_tell_which_link_is_ours():
+    asset = _asset(
+        [
+            _stored_part("p1", "AAA", notes="Not used by any device", stock=4),
+            _stored_part("p2", "AA", notes="Not used by any device", stock=4),
+        ]
+    )
+    task = _list_task(_battery_link("p1"), _battery_link("p2"))
+    assert _plan([asset], [task], {}) == []
+
+
+def test_plan_never_replaces_an_old_link_the_user_made():
+    # Before 0.35.0 a task takes 1 link, so a link of ours would replace this one.
+    task = _task("d1")
+    task["source"]["part"] = {**_THEIRS, "manual": True}
+    assert _plan([_two_type_asset()], [task], _FRONT_DOOR) == []
+    assert _plan([_asset([])], [task], {}) == []
+
+
+def test_reconcile_backfills_no_chip_on_a_task_with_a_link_list():
+    task = _list_task(_battery_link("p1"))
+    actions = L.plan_reconcile(
+        [task],
+        {"d1": {"name": "Sensor", "battery_type": "AAA", "battery_quantity": 2}},
+        set(),
+        config_entry_id=CFG,
+        name_template=TMPL,
+    )
+    assert not any(isinstance(a, L.UpdateChips) for a in actions)

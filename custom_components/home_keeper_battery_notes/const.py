@@ -27,6 +27,9 @@ HK_SERVICE_UPDATE_ASSET = "update_asset"
 HK_SERVICE_DELETE_ASSET = "delete_asset"
 HK_SERVICE_UPDATE_MANAGED_ASSET = "update_managed_asset"
 HK_SERVICE_SET_TASK_CONSUMABLE = "set_task_consumable"
+# The translation key of the error that each Home Keeper service raises while no Home
+# Keeper entry is loaded (docs/INTEGRATING.md, since 0.35.0).
+HK_ERROR_NOT_LOADED = "integration_not_loaded"
 # Namespace for the opaque ``source`` dict we attach to tasks we create, so we can
 # recognise our own tasks later (``source[SOURCE_NS] == {"device_id": ...}``).
 SOURCE_NS = DOMAIN

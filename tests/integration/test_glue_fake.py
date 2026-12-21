@@ -8,14 +8,20 @@ sync. They need a real HA test environment (pytest-homeassistant-custom-componen
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
+import voluptuous as vol
 
 # A plain import, never a skip. Home Keeper's fake imports Home Assistant, and a
 # Python too old for the Home Assistant the fake needs makes pip resolve an older
 # Home Assistant that raises ImportError here. A skip made that look like a
 # deliberate exclusion, and this lane reported green while it ran nothing.
+from home_keeper import SET_TASK_CONSUMABLE_SCHEMA
+from home_keeper import const as hk_const
 from home_keeper import recurrence as hk_recurrence
 from home_keeper.testing import async_setup_fake_home_keeper as _setup_plain_fake
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant, SupportsResponse
 from homeassistant.data_entry_flow import FlowResultType
@@ -48,16 +54,47 @@ from custom_components.home_keeper_battery_notes.const import (
 
 DEVICE = "dev_front_door"
 
+# Home Keeper 0.35.0 and later keeps the links of a task in a ``source["parts"]``
+# list. An older one keeps 1 link in ``source["part"]``. This file runs against both
+# (``HK_REF`` in ci/test-integration.sh).
+HK_HAS_LINK_LIST = hasattr(hk_const, "TASK_SOURCE_PARTS")
+
+
+def _links(task: dict) -> list[dict]:
+    """The consumable links of *task*, in the shape this Home Keeper stores."""
+    source = task.get("source") or {}
+    if HK_HAS_LINK_LIST:
+        assert "part" not in source
+        return source.get("parts", [])
+    assert "parts" not in source
+    return [source["part"]] if "part" in source else []
+
 
 async def async_setup_fake_home_keeper(hass: HomeAssistant):
-    """Home Keeper's fake, plus a ``skip_task`` service it does not have yet.
+    """Home Keeper's fake, plus 2 things the real Home Keeper has and it does not.
 
     The real Home Keeper has ``skip_task``. It sends the task to its next occurrence
     (a triggered task goes dormant), keeps the task's ``completions`` as they are, and
     draws nothing off a part. This stand-in does the same with the real
     ``recurrence.skip_occurrence``, so the glue is tested against that behaviour.
+
+    The fake accepts each field on each service. ``set_task_consumable`` gets the real
+    schema here, because an older Home Keeper refuses the ``parts`` field. Each
+    accepted call is recorded in ``hk.link_calls``.
     """
     hk = await _setup_plain_fake(hass)
+    hk.link_calls = []
+
+    async def _set_task_consumable(call) -> None:
+        hk.link_calls.append(dict(call.data))
+        await hk._set_task_consumable(call)
+
+    hass.services.async_register(
+        HK_DOMAIN,
+        "set_task_consumable",
+        _set_task_consumable,
+        SET_TASK_CONSUMABLE_SCHEMA,
+    )
 
     async def _skip_task(call) -> None:
         task = hk.tasks[call.data["task_id"]]
@@ -67,6 +104,17 @@ async def async_setup_fake_home_keeper(hass: HomeAssistant):
 
     hass.services.async_register(HK_DOMAIN, "skip_task", _skip_task)
     return hk
+
+
+# What a stock pass reads for the device that ``_fire_typed_low`` reports.
+FRONT_DOOR_SNAPSHOT = {
+    DEVICE: {
+        "name": "Front door sensor",
+        "battery_type": "AAA",
+        "battery_quantity": 2,
+        "rechargeable": False,
+    }
+}
 
 
 async def _setup_glue(hass: HomeAssistant) -> MockConfigEntry:
@@ -346,7 +394,7 @@ async def test_reconcile_reads_battery_attributes_into_notes(hass: HomeAssistant
     assert "CR2032" in task["notes"]
     # The task is linked to the CR2032 part, so Home Keeper's part chip shows the
     # type and ours is cleared.
-    assert task["source"]["part"]["quantity"] == 1
+    assert [link["quantity"] for link in _links(task)] == [1]
     assert task.get("task_chips") == []
 
 
@@ -1050,7 +1098,7 @@ async def test_the_replace_task_is_linked_to_the_battery_type(
     asset = _stock_asset(hk)
     part = hk.part_named(asset["id"], "AAA")
     task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
-    link = task["source"]["part"]
+    (link,) = _links(task)
     assert link["asset_id"] == asset["id"]
     assert link["part_id"] == part["id"]
     assert link["quantity"] == 2
@@ -1065,7 +1113,7 @@ async def test_a_linked_task_carries_no_chip_of_ours(hass: HomeAssistant) -> Non
     await _fire_typed_low(hass)
 
     task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
-    assert "part" in task["source"]
+    assert len(_links(task)) == 1
     assert task.get("task_chips") == []
 
 
@@ -1085,7 +1133,7 @@ async def test_a_task_that_loses_its_link_gets_our_chip_back(
     await hass.async_block_till_done()
 
     task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
-    assert "part" not in task["source"]
+    assert _links(task) == []
     assert task.get("task_chips") == [{"label": "2× AAA", "icon": "mdi:battery"}]
 
 
@@ -1104,7 +1152,7 @@ async def test_turning_stock_off_leaves_the_link_and_no_second_chip(
     await hass.async_block_till_done()
 
     task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
-    assert "part" in task["source"]
+    assert len(_links(task)) == 1
     assert task.get("task_chips") == []
 
 
@@ -1190,7 +1238,7 @@ async def test_a_charge_task_is_never_linked(hass: HomeAssistant) -> None:
 
     task = hk.get_task_by_source(DOMAIN, device_id="dev_lock")
     assert task["source"][DOMAIN]["kind"] == "charge"
-    assert "part" not in (task.get("source") or {})
+    assert _links(task) == []
     asset = _stock_asset(hk)
     assert asset is None or asset["parts"] == []
 
@@ -1206,7 +1254,7 @@ async def test_stock_disabled_keeps_home_keeper_untouched(hass: HomeAssistant) -
 
     assert hk.assets == {}
     task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
-    assert "part" not in (task.get("source") or {})
+    assert _links(task) == []
 
 
 async def test_a_failing_stock_read_leaves_the_task_flow_intact(
@@ -1231,7 +1279,7 @@ async def test_a_failing_stock_read_leaves_the_task_flow_intact(
 
     task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
     assert task is not None and task["next_due"] is not None
-    assert "part" not in (task.get("source") or {})
+    assert _links(task) == []
     # The appliance from the startup pass stands, but no part was written for the
     # type the event reported.
     assert all(not asset.get("parts") for asset in hk.assets.values())
@@ -1317,21 +1365,176 @@ async def test_a_second_pass_writes_nothing(hass: HomeAssistant) -> None:
     await _fire_typed_low(hass)
     asset = dict(_stock_asset(hk))
     task = dict(hk.get_task_by_source(DOMAIN, device_id=DEVICE))
+    hk.link_calls.clear()
 
-    await entry.runtime_data._reconcile_stock(
-        {
-            DEVICE: {
-                "name": "Front door sensor",
-                "battery_type": "AAA",
-                "battery_quantity": 2,
-                "rechargeable": False,
-            }
-        }
-    )
+    await entry.runtime_data._reconcile_stock(FRONT_DOOR_SNAPSHOT)
     await hass.async_block_till_done()
 
     assert _stock_asset(hk) == asset
     assert hk.get_task_by_source(DOMAIN, device_id=DEVICE) == task
+    assert hk.link_calls == []
+
+
+# ── links the user adds to a battery task ────────────────────────────────────
+needs_link_list = pytest.mark.skipif(
+    not HK_HAS_LINK_LIST, reason="a task takes 1 link before Home Keeper 0.35.0"
+)
+
+
+async def _add_user_links(hass: HomeAssistant, hk, *links: dict) -> None:
+    """Add links beside the ones the task has, as the Home Keeper panel does."""
+    task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
+    await hass.services.async_call(
+        HK_DOMAIN,
+        "set_task_consumable",
+        {"task_id": task["id"], "parts": [*_links(task), *links]},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    hk.link_calls.clear()
+
+
+async def _user_part(hass: HomeAssistant, hk) -> dict:
+    """A link to a part on an appliance that the user owns."""
+    await hass.services.async_call(
+        HK_DOMAIN,
+        "add_asset",
+        {"name": "Tools", "parts": [{"name": "Gasket", "type": "consumable"}]},
+        blocking=True,
+    )
+    (asset,) = [a for a in hk.assets.values() if a["name"] == "Tools"]
+    return {"asset_id": asset["id"], "part_id": asset["parts"][0]["id"], "quantity": 3}
+
+
+@needs_link_list
+async def test_a_reconcile_keeps_a_link_the_user_added(hass: HomeAssistant) -> None:
+    hk = await async_setup_fake_home_keeper(hass)
+    entry = await _setup_glue(hass)
+    await _fire_typed_low(hass)
+    theirs = await _user_part(hass, hk)
+    await _add_user_links(hass, hk, theirs)
+    before = _links(hk.get_task_by_source(DOMAIN, device_id=DEVICE))
+    assert len(before) == 2
+
+    await entry.runtime_data._reconcile_stock(FRONT_DOOR_SNAPSHOT)
+
+    assert _links(hk.get_task_by_source(DOMAIN, device_id=DEVICE)) == before
+    assert hk.link_calls == []
+
+
+@needs_link_list
+async def test_a_new_quantity_keeps_a_link_the_user_added(hass: HomeAssistant) -> None:
+    hk = await async_setup_fake_home_keeper(hass)
+    entry = await _setup_glue(hass)
+    await _fire_typed_low(hass)
+    theirs = await _user_part(hass, hk)
+    await _add_user_links(hass, hk, theirs)
+
+    await entry.runtime_data._reconcile_stock(
+        {DEVICE: {**FRONT_DOOR_SNAPSHOT[DEVICE], "battery_quantity": 4}}
+    )
+
+    ours, other = _links(hk.get_task_by_source(DOMAIN, device_id=DEVICE))
+    assert ours["quantity"] == 4
+    assert other == theirs
+
+
+@needs_link_list
+async def test_an_unlink_keeps_a_link_the_user_added(hass: HomeAssistant) -> None:
+    hk = await async_setup_fake_home_keeper(hass)
+    entry = await _setup_glue(hass)
+    await _fire_typed_low(hass)
+    theirs = await _user_part(hass, hk)
+    await _add_user_links(hass, hk, theirs)
+
+    # No snapshot holds the device, so our link goes.
+    for _ in range(2):
+        await entry.runtime_data._reconcile_stock({})
+
+    task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
+    assert _links(task) == [theirs]
+    assert task["task_chips"] == [{"label": "2× AAA", "icon": "mdi:battery"}]
+
+
+async def test_a_link_the_user_put_in_place_of_ours_stays(hass: HomeAssistant) -> None:
+    # The 1-link fields replace every link on the task, on each Home Keeper.
+    hk = await async_setup_fake_home_keeper(hass)
+    entry = await _setup_glue(hass)
+    await _fire_typed_low(hass)
+    theirs = await _user_part(hass, hk)
+    task_id = hk.get_task_by_source(DOMAIN, device_id=DEVICE)["id"]
+    await hass.services.async_call(
+        HK_DOMAIN, "set_task_consumable", {"task_id": task_id, **theirs}, blocking=True
+    )
+
+    await entry.runtime_data._reconcile_stock(FRONT_DOOR_SNAPSHOT)
+
+    links = _links(hk.tasks[task_id])
+    kept = [link for link in links if link["asset_id"] == theirs["asset_id"]]
+    assert [(link["part_id"], link["quantity"]) for link in kept] == [
+        (theirs["part_id"], 3)
+    ]
+    # A task with a list has room for our link too.
+    assert len(links) == (2 if HK_HAS_LINK_LIST else 1)
+
+
+@needs_link_list
+async def test_a_link_write_uses_the_list_form(hass: HomeAssistant) -> None:
+    # The 1-link fields log a deprecation warning since Home Keeper 0.35.0.
+    hk = await async_setup_fake_home_keeper(hass)
+    entry = await _setup_glue(hass)
+    await _fire_typed_low(hass)
+    await entry.runtime_data._reconcile_stock({})  # unlinks
+
+    assert len(hk.link_calls) == 2
+    assert all(set(call) == {"task_id", "parts"} for call in hk.link_calls)
+    assert hk.link_calls[-1]["parts"] == []
+
+
+@needs_link_list
+async def test_a_refused_list_never_drops_a_link_the_user_added(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The 1-link fields cannot carry 2 links, so the glue must not fall back to them.
+    hk = await async_setup_fake_home_keeper(hass)
+    entry = await _setup_glue(hass)
+    await _fire_typed_low(hass)
+    await _add_user_links(hass, hk, await _user_part(hass, hk))
+    before = _links(hk.get_task_by_source(DOMAIN, device_id=DEVICE))
+
+    async def _refuse_list(call):
+        if "parts" in call.data:
+            raise vol.Invalid("extra keys not allowed")
+        await hk._set_task_consumable(call)
+
+    hass.services.async_register(HK_DOMAIN, "set_task_consumable", _refuse_list)
+    await entry.runtime_data._reconcile_stock(
+        {DEVICE: {**FRONT_DOOR_SNAPSHOT[DEVICE], "battery_quantity": 4}}
+    )
+
+    assert _links(hk.get_task_by_source(DOMAIN, device_id=DEVICE)) == before
+    assert "home_keeper" in caplog.text and "extra keys not allowed" in caplog.text
+
+
+async def test_a_refused_link_is_logged_and_keeps_the_chip(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    from homeassistant.exceptions import HomeAssistantError
+
+    hk = await async_setup_fake_home_keeper(hass)
+    await _setup_glue(hass)
+
+    async def _refuse(call):
+        raise HomeAssistantError("no link today")
+
+    hass.services.async_register(HK_DOMAIN, "set_task_consumable", _refuse)
+
+    await _fire_typed_low(hass)
+
+    task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
+    assert _links(task) == []
+    assert task["task_chips"] == [{"label": "2× AAA", "icon": "mdi:battery"}]
+    assert "home_keeper.set_task_consumable failed: no link today" in caplog.text
 
 
 async def test_removal_hands_a_counted_appliance_back(hass: HomeAssistant) -> None:
@@ -1440,7 +1643,11 @@ def _assert_one_replacement(hk, asset, *, stock: float) -> None:
     task = hk.get_task_by_source(DOMAIN, device_id=DEVICE)
     assert task["next_due"] is None
     assert len(task["completions"]) == 1
-    assert task["completions"][0]["stock_drawn"]["quantity"] == 1
+    # One record in a list since Home Keeper 0.35.0, the bare record before.
+    drawn = task["completions"][0]["stock_drawn"]
+    if HK_HAS_LINK_LIST:
+        (drawn,) = drawn
+    assert drawn["quantity"] == 1
     assert task["last_completed"] == task["completions"][0]["ts"]
     assert hk.part_named(asset["id"], "CR2032")["stock"] == stock
 
@@ -1854,3 +2061,111 @@ async def test_threshold_flip_off_keeps_the_completion_of_a_charge_task(
     assert len(task["completions"]) == 1
     assert not task.get("skips")
     assert "stock_drawn" not in task["completions"][0]
+
+
+# ── a Home Keeper that is not loaded ─────────────────────────────────────────
+def _refuse_while_not_loaded(hass: HomeAssistant, hk, hk_entry) -> None:
+    """Make ``list_tasks`` fail as Home Keeper 0.35.0 does while it reloads."""
+    from homeassistant.exceptions import HomeAssistantError
+
+    async def _list_tasks(call):
+        if hk_entry.state is not ConfigEntryState.LOADED:
+            raise HomeAssistantError(
+                "Home Keeper isn't loaded right now",
+                translation_domain=HK_DOMAIN,
+                translation_key="integration_not_loaded",
+            )
+        return await hk._list_tasks(call)
+
+    hass.services.async_register(
+        HK_DOMAIN, "list_tasks", _list_tasks, supports_response=SupportsResponse.ONLY
+    )
+
+
+async def _let_tasks_run() -> None:
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
+async def test_a_low_battery_during_a_home_keeper_reload_is_not_lost(
+    hass: HomeAssistant,
+) -> None:
+    hk = await async_setup_fake_home_keeper(hass)
+    hk_entry = MockConfigEntry(domain=HK_DOMAIN, state=ConfigEntryState.LOADED)
+    hk_entry.add_to_hass(hass)
+    _refuse_while_not_loaded(hass, hk, hk_entry)
+    await _setup_glue(hass)
+
+    hk_entry.mock_state(hass, ConfigEntryState.SETUP_IN_PROGRESS)
+    hass.bus.async_fire(
+        BN_EVENT_THRESHOLD,
+        {"device_id": DEVICE, "device_name": "Front door sensor", "battery_low": True},
+    )
+    await _let_tasks_run()
+    assert hk.get_task_by_source(DOMAIN, device_id=DEVICE) is None
+    hk_entry.mock_state(hass, ConfigEntryState.LOADED)
+    await hass.async_block_till_done()
+
+    assert hk.get_task_by_source(DOMAIN, device_id=DEVICE)["next_due"]
+
+
+async def test_the_register_request_reconciles_after_home_keeper_is_loaded(
+    hass: HomeAssistant,
+) -> None:
+    # Home Keeper asks for the registration at the end of its setup, a moment before
+    # its entry is loaded.
+    hk = await async_setup_fake_home_keeper(hass)
+    hk_entry = MockConfigEntry(domain=HK_DOMAIN, state=ConfigEntryState.LOADED)
+    hk_entry.add_to_hass(hass)
+    _refuse_while_not_loaded(hass, hk, hk_entry)
+    await _setup_glue(hass)
+    device_id = _make_bn_low_sensor(hass, unique="missed", state="on")
+
+    hk_entry.mock_state(hass, ConfigEntryState.SETUP_IN_PROGRESS)
+    hass.bus.async_fire("home_keeper_register_companions")
+    await _let_tasks_run()
+    hk_entry.mock_state(hass, ConfigEntryState.LOADED)
+    await hass.async_block_till_done()
+
+    assert hk.get_task_by_source(DOMAIN, device_id=device_id)["next_due"]
+
+
+@pytest.mark.parametrize(
+    "entry_args",
+    [
+        {"disabled_by": ConfigEntryDisabler.USER},
+        {"state": ConfigEntryState.SETUP_ERROR},
+    ],
+)
+async def test_the_glue_sets_up_without_a_loaded_home_keeper(
+    hass: HomeAssistant, entry_args: dict
+) -> None:
+    hk = await async_setup_fake_home_keeper(hass)
+    hk_entry = MockConfigEntry(domain=HK_DOMAIN, **entry_args)
+    hk_entry.add_to_hass(hass)
+    _refuse_while_not_loaded(hass, hk, hk_entry)
+
+    entry = await _setup_glue(hass)
+    await _fire_threshold(hass, low=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hk.tasks == {}
+
+
+async def test_a_home_keeper_that_never_loads_ends_the_wait(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from custom_components.home_keeper_battery_notes import wiring
+
+    monkeypatch.setattr(wiring, "_HK_LOAD_TIMEOUT", 0.01)
+    hk = await async_setup_fake_home_keeper(hass)
+    hk_entry = MockConfigEntry(
+        domain=HK_DOMAIN, state=ConfigEntryState.SETUP_IN_PROGRESS
+    )
+    hk_entry.add_to_hass(hass)
+    _refuse_while_not_loaded(hass, hk, hk_entry)
+
+    entry = await _setup_glue(hass)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hk.tasks == {}
