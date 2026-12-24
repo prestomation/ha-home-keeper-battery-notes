@@ -4,31 +4,16 @@ All notable changes to the Home Keeper — Battery Notes glue are documented her
 format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses
 semantic versioning (with PEP 440 pre-release suffixes — `bN`/`aN`/`rcN` — for betas).
 
-## [0.5.0b4] - 2026-12-21
+## [0.5.0] - 2026-12-24
 
 ### Fixed
 
-- **Parts you add to battery tasks.** A part that you link to a battery task in Home Keeper now stays there. With Home Keeper 0.35.0 or later, each reconcile removed it.
+- **Parts removed from battery tasks.** With Home Keeper 0.35.0 or later, version 0.4.0 removed the parts that you linked to a battery task, and now they stay. Links that are already gone do not come back, so check your battery tasks and add those parts again.
+- **Recovery without a completion.** A Replace battery task that clears when the level recovers by itself now records no completion and takes no cell off the stock count. A new battery you report, or a level that jumps up from low, still records one completion. (Fixes #36)
+- **Battery tasks follow the low sensor.** A task now opens or clears when a Battery Notes low sensor changes, for example after you change a device's threshold. Before, it waited for the next restart. (Fixes prestomation/ha-home-keeper#570)
+- **Translated appliance name.** The Batteries appliance now takes its name from your Home Assistant language, in 16 languages. An appliance named before this release gets the new name on the next restart, unless you typed your own name in the options. (Fixes prestomation/ha-home-keeper#552)
 - **One battery chip per task.** With Home Keeper 0.35.0 or later, a battery task showed a second chip, such as "2× AAA", beside the chip from Home Keeper. A task also kept its battery link when the device no longer had that battery.
 - **Battery events during Home Keeper reloads.** With Home Keeper 0.35.0 or later, a battery event during a reload of Home Keeper was lost, and the log showed "Home Keeper isn't loaded right now". The event now waits for the reload.
-
-## [0.5.0b3] - 2026-11-22
-
-### Fixed
-
-- **Battery tasks follow the low sensor.** A task now opens or clears when a Battery Notes low sensor changes, for example after you change a device's threshold. Before, it waited for the next restart. (Fixes prestomation/ha-home-keeper#570)
-
-## [0.5.0b2] - 2026-11-18
-
-### Fixed
-
-- **Recovery without a completion.** A Replace battery task that clears when the level recovers by itself now records no completion and takes no cell off the stock count. A new battery you report, or a level that jumps up from low, still records one completion. (Fixes #36)
-
-## [0.5.0b1] - 2026-11-10
-
-### Fixed
-
-- **Translated appliance name.** The Batteries appliance now takes its name from your Home Assistant language, in 16 languages. An appliance named before this release gets the new name on the next restart, unless you typed your own name in the options. (Fixes prestomation/ha-home-keeper#552)
 
 ## [0.4.0] - 2026-11-07
 
