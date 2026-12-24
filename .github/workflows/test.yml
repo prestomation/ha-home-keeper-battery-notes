@@ -53,6 +53,19 @@ jobs:
           python-version: "3.13"
       - run: bash ci/test-integration.sh
 
+  # The oldest Home Keeper that keeps a battery count. It stores 1 consumable link on a
+  # task. Home Keeper 0.35.0 and later stores a list.
+  integration-fake-oldest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: bash ci/test-integration.sh
+        env:
+          HK_REF: v0.27.0
+
   e2e-docker:
     runs-on: ubuntu-latest
     steps:

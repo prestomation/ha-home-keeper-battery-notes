@@ -169,12 +169,13 @@ spare left the drawer, and a rechargeable is not a type the appliance holds.
 
 ![The Batteries appliance in Home Keeper, with a part for AA and a part for AAA](docs/images/battery-stock-appliance.png)
 
-The task says what it takes and what is left. Before you count a type, the chip says
-only what the task takes, such as **Takes 2 AA**. This chip comes from Home Keeper, so
-the task has no second *"2× AA"* chip beside it. A task with no part, such as a
+The task names its battery type and what is left. Before you count a type, the chip in
+the list says only the type, such as **AA**. The page of the task also says what the task
+takes, such as **Takes 1 AAA · 4 left**. This chip comes from Home Keeper, so the task has
+no second *"2× AA"* chip beside it. A task with no part, such as a
 *"Charge battery"* task, keeps the *"1× Rechargeable"* chip.
 
-![Replacement tasks with a "Takes 2 AA" chip and a "Takes 1 AAA · 4 left" chip](docs/images/battery-stock-task-chip.png)
+![Replacement tasks with an "AA" chip and an "AAA · 4 left" chip](docs/images/battery-stock-task-chip.png)
 
 Click the chip to open that battery type on the **Batteries** appliance. The page
 scrolls to the part and marks it, so you can count your spares or set a reorder point.
@@ -190,7 +191,8 @@ scrolls to the part and marks it, so you can count your spares or set a reorder 
 ### Limitations
 
 - **A device with 2 Battery Notes entries counts in both types**, but its task takes
-  cells off one part only: the type the device holds most of.
+  cells off one part only: the type the device holds most of. With Home Keeper 0.35.0
+  or later, you can add the other type to the task by hand, and it stays there.
 - **A count does not travel in a Home Keeper export.** Home Keeper leaves an appliance
   an integration owns out of the import and export document, so a restore from an
   export starts the counts empty. Battery Notes rebuilds the appliance and its parts
@@ -213,6 +215,7 @@ Three tiers (see `ci/`):
 
 - **`ci/test-unit.sh`** — pure decision logic (`logic.py`), no Home Assistant required.
 - **`ci/test-integration.sh`** — the glue against Home Keeper's real test fake in a HA runtime.
+  Set `HK_REF` to a Home Keeper release tag to run it against another version.
 - **`ci/test-docker.sh`** — full end-to-end (REST): **real** Home Keeper + Battery Notes + this
   glue in a container. `ci/fetch-upstreams.sh` clones the upstreams (pin with `HK_REF` / `BN_REF`)
   and this tier also serves as the contract test for Battery Notes' event shapes.

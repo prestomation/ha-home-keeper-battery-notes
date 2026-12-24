@@ -180,7 +180,7 @@ test('capture the battery stock', async ({ page, request }) => {
   // The task side of the same count: the Wall clock's replacement task says what it
   // takes and what is left, because Battery Notes linked it to the AAA part. That
   // chip is Home Keeper's, so the task carries no "1× AAA" chip of ours beside it.
-  // The Smoke alarm's AA part has no count yet, so its chip reads "Takes 2 AA".
+  // The Smoke alarm's AA part has no count yet, so its chip reads "AA".
   const chip = panel
     .locator('ha-card.hk-card', { hasText: 'Wall clock' })
     .locator('ha-assist-chip.hk-part-chip');
@@ -188,8 +188,8 @@ test('capture the battery stock', async ({ page, request }) => {
   // panel is loaded: the panel reads the task list once per page load.
   await waitForTaskLink(request, 'shot_wall_clock');
   await openPanel(page);
-  await expect(chip).toContainText('Takes 1 AAA', { timeout: 20_000 });
-  await expect(chip).toContainText('4 left');
+  await expect(chip).toContainText('AAA · 4 left', { timeout: 20_000 });
+  await expect(chip).toHaveAttribute('title', 'Takes 1 AAA · 4 left');
   await expect(
     panel.locator('ha-assist-chip', { hasText: '1× AAA' }),
     'a linked task carries no chip of ours',

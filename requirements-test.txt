@@ -8,4 +8,4 @@ blockbuster>=1.5
 # tests run against, and the real integration the docker tier installs.
 # Pinned to a Home Keeper release tag. Move this and HK_REF in
 # ci/fetch-upstreams.sh together.
-home-keeper @ git+https://github.com/prestomation/ha-home-keeper@v0.27.0
+home-keeper @ git+https://github.com/prestomation/ha-home-keeper@v0.39.0

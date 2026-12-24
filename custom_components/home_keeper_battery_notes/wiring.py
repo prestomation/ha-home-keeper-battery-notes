@@ -14,12 +14,19 @@ import math
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
+import voluptuous as vol
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    ConfigEntry,
+    ConfigEntryChange,
+    ConfigEntryState,
+)
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_STATE_CHANGED
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.translation import async_get_translations
 
@@ -53,6 +60,7 @@ from .const import (
     FIELD_DEVICE_NAME,
     FIELD_LAST_REPORTED_DAYS,
     HK_DOMAIN,
+    HK_ERROR_NOT_LOADED,
     HK_EVENT_REGISTER_COMPANIONS,
     HK_EVENT_TASK_COMPLETED,
     HK_SERVICE_ADD_ASSET,
@@ -79,6 +87,17 @@ from .const import (
 # sensor), so we drive its check action on this cadence; a dead battery is days-scale
 # news, so daily is plenty and cheap.
 _NOT_REPORTED_SCAN_INTERVAL = timedelta(days=1)
+
+# A Home Keeper reload takes about a second. A slower one starts a reconcile of ours
+# when it is done, so this limit only stops a pass from holding the lock.
+_HK_LOAD_TIMEOUT = 10
+# The states of a Home Keeper entry that do not become loaded in that time.
+_HK_STUCK_STATES = (
+    ConfigEntryState.SETUP_ERROR,
+    ConfigEntryState.SETUP_RETRY,
+    ConfigEntryState.MIGRATION_ERROR,
+    ConfigEntryState.FAILED_UNLOAD,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -333,13 +352,64 @@ class BatteryNotesGlue:
     def _hk_ready(self, service: str) -> bool:
         return self.hass.services.has_service(HK_DOMAIN, service)
 
-    async def _list_tasks(self) -> list[dict[str, Any]]:
+    async def _list_tasks(self) -> list[dict[str, Any]] | None:
+        """Every Home Keeper task, or ``None`` when Home Keeper is not loaded.
+
+        Home Keeper 0.35.0 and later keeps its services while its entry reloads, and a
+        call then fails. A reload is short and frequent, so wait for it. Otherwise the
+        battery event that needs the tasks is lost.
+        """
         if not self._hk_ready("list_tasks"):
             return []
-        resp = await self.hass.services.async_call(
-            HK_DOMAIN, "list_tasks", {}, blocking=True, return_response=True
+        for wait in (True, False):
+            try:
+                resp = await self.hass.services.async_call(
+                    HK_DOMAIN, "list_tasks", {}, blocking=True, return_response=True
+                )
+            except HomeAssistantError as err:
+                if err.translation_key != HK_ERROR_NOT_LOADED:
+                    raise
+                if wait and await self._wait_for_hk():
+                    continue
+                break
+            return list((resp or {}).get("tasks", []))
+        # Home Keeper asks its companions to register when it is set up again, and
+        # that starts a reconcile.
+        _LOGGER.debug("Home Keeper is not loaded: skip this pass")
+        return None
+
+    async def _wait_for_hk(self) -> bool:
+        """Wait for a Home Keeper entry that is on its way to loaded.
+
+        False at once when no entry can load by itself (none, disabled, or a failed
+        setup), and False after :data:`_HK_LOAD_TIMEOUT`.
+        """
+        loaded = asyncio.Event()
+
+        @callback
+        def _entry_changed(_change: ConfigEntryChange, entry: ConfigEntry) -> None:
+            if entry.domain == HK_DOMAIN and entry.state is ConfigEntryState.LOADED:
+                loaded.set()
+
+        entries = self.hass.config_entries.async_entries(HK_DOMAIN)
+        if any(entry.state is ConfigEntryState.LOADED for entry in entries):
+            return True
+        if not any(
+            entry.disabled_by is None and entry.state not in _HK_STUCK_STATES
+            for entry in entries
+        ):
+            return False
+        unsubscribe = async_dispatcher_connect(
+            self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, _entry_changed
         )
-        return list((resp or {}).get("tasks", []))
+        try:
+            async with asyncio.timeout(_HK_LOAD_TIMEOUT):
+                await loaded.wait()
+        except TimeoutError:
+            return False
+        finally:
+            unsubscribe()
+        return True
 
     async def _list_assets(self) -> list[dict[str, Any]]:
         if not self._hk_ready(HK_SERVICE_LIST_ASSETS):
@@ -442,15 +512,7 @@ class BatteryNotesGlue:
             await self._call_stock(HK_SERVICE_UPDATE_MANAGED_ASSET, data)
             _LOGGER.debug("Updated the battery appliance %s", action.asset_id)
         elif isinstance(action, logic.LinkConsumable):
-            await self._call_stock(
-                HK_SERVICE_SET_TASK_CONSUMABLE,
-                {
-                    "task_id": action.task_id,
-                    "asset_id": action.asset_id,
-                    "part_id": action.part_id,
-                    "quantity": action.quantity,
-                },
-            )
+            await self._set_task_parts(action.task_id, action.parts)
             _LOGGER.debug(
                 "Task %s now takes %s from part %s",
                 action.task_id,
@@ -458,12 +520,29 @@ class BatteryNotesGlue:
                 action.part_id,
             )
         elif isinstance(action, logic.UnlinkConsumable):
-            await self._call_stock(
-                HK_SERVICE_SET_TASK_CONSUMABLE,
-                {"task_id": action.task_id, "asset_id": None, "part_id": None},
-            )
+            await self._set_task_parts(action.task_id, action.parts)
             _LOGGER.debug(
                 "Task %s no longer takes a battery off the count", action.task_id
+            )
+
+    async def _set_task_parts(self, task_id: str, parts: list[dict[str, Any]]) -> None:
+        """Store *parts* as the whole list of consumable links on a task.
+
+        Home Keeper 0.35.0 and later takes the ``parts`` list, and logs a deprecation
+        warning for the 1-link fields. An older one refuses the unknown ``parts``
+        field, and then the 1-link fields say the same thing. A list of 2 or more
+        exists only on a Home Keeper that takes the list.
+        """
+        try:
+            await self._call_stock(
+                HK_SERVICE_SET_TASK_CONSUMABLE, {"task_id": task_id, "parts": parts}
+            )
+        except vol.Invalid as err:
+            if len(parts) > 1:
+                raise HomeAssistantError(str(err)) from err
+            link = parts[0] if parts else {"asset_id": None, "part_id": None}
+            await self._call_stock(
+                HK_SERVICE_SET_TASK_CONSUMABLE, {"task_id": task_id, **link}
             )
 
     async def _call_stock(self, service: str, data: dict[str, Any]) -> None:
@@ -488,6 +567,8 @@ class BatteryNotesGlue:
             return
         async with self._lock:
             tasks = await self._list_tasks()
+            if tasks is None:
+                return
             if data.get(FIELD_BATTERY_LOW):
                 action = logic.plan_battery_low(
                     tasks,
@@ -521,6 +602,8 @@ class BatteryNotesGlue:
             return
         async with self._lock:
             tasks = await self._list_tasks()
+            if tasks is None:
+                return
             action = logic.plan_battery_cleared(
                 tasks, device_id=device_id, replaced=True
             )
@@ -552,6 +635,8 @@ class BatteryNotesGlue:
             return
         async with self._lock:
             tasks = await self._list_tasks()
+            if tasks is None:
+                return
             action = logic.plan_battery_low(
                 tasks,
                 device_id=device_id,
@@ -656,6 +741,8 @@ class BatteryNotesGlue:
                 self._scan_battery_sensors()
             )
             tasks = await self._list_tasks()
+            if tasks is None:
+                return
             actions = logic.plan_reconcile(
                 tasks,
                 low_devices,
@@ -691,9 +778,12 @@ class BatteryNotesGlue:
             return
         try:
             for _pass in range(3):
+                tasks = await self._list_tasks()
+                if tasks is None:
+                    return
                 actions = logic.plan_stock_reconcile(
                     await self._list_assets(),
-                    await self._list_tasks(),
+                    tasks,
                     devices,
                     config_entry_id=self.entry.entry_id,
                     appliance_name=await self._stock_appliance_name(),

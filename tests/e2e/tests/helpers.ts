@@ -216,7 +216,8 @@ export async function waitForTaskLink(
       const match = body.service_response.tasks.find(
         (t) =>
           t?.source?.home_keeper_battery_notes?.device_id === deviceId &&
-          t?.source?.part &&
+          // A list since Home Keeper 0.35.0, and 1 link in `part` before.
+          (t?.source?.parts?.length || t?.source?.part) &&
           !(t?.task_chips ?? []).length,
       );
       if (match) return match;

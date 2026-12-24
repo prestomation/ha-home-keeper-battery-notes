@@ -4,6 +4,14 @@ All notable changes to the Home Keeper — Battery Notes glue are documented her
 format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses
 semantic versioning (with PEP 440 pre-release suffixes — `bN`/`aN`/`rcN` — for betas).
 
+## [0.5.0b4] - 2026-12-21
+
+### Fixed
+
+- **Parts you add to battery tasks.** A part that you link to a battery task in Home Keeper now stays there. With Home Keeper 0.35.0 or later, each reconcile removed it.
+- **One battery chip per task.** With Home Keeper 0.35.0 or later, a battery task showed a second chip, such as "2× AAA", beside the chip from Home Keeper. A task also kept its battery link when the device no longer had that battery.
+- **Battery events during Home Keeper reloads.** With Home Keeper 0.35.0 or later, a battery event during a reload of Home Keeper was lost, and the log showed "Home Keeper isn't loaded right now". The event now waits for the reload.
+
 ## [0.5.0b3] - 2026-11-22
 
 ### Fixed

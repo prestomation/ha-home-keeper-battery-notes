@@ -9,7 +9,7 @@ STAGE="$ROOT/tests/docker/custom_components"
 HK_REPO="${HK_REPO:-https://github.com/prestomation/ha-home-keeper}"
 # Pinned to a Home Keeper release tag, the same ref requirements-test.txt names.
 # Move both together.
-HK_REF="${HK_REF:-v0.27.0}"
+HK_REF="${HK_REF:-v0.39.0}"
 # Battery Notes — the integration this glue bridges to.
 BN_REPO="${BN_REPO:-https://github.com/andrew-codechimp/HA-Battery-Notes}"
 BN_REF="${BN_REF:-main}"
