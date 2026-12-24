@@ -129,6 +129,11 @@ the same Home Keeper release tag, today `v0.39.0`, so a release of this glue is
 tested against a Home Keeper a user can install. Move them together, in one PR, and
 never to a branch or an unreleased commit.
 
+Each Monday, `test.yml` runs `integration-fake`, `e2e-docker` and `e2e-browser` against
+Home Keeper `main`, so that a breaking change shows before the pin moves. To start this
+run by hand, use **Run workflow**. A failure there is a real finding: fix the code or the
+test, and never skip the test.
+
 Home Keeper 0.35.0 changed the consumable links of a task from 1 `source["part"]` dict to
 a `source["parts"]` list. This glue reads and writes both shapes. The
 `integration-fake-oldest` job runs the integration tier against `v0.27.0`, the oldest

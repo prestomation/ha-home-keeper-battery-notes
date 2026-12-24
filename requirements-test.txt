@@ -1,6 +1,9 @@
 pytest
 pytest-asyncio
 pytest-homeassistant-custom-component
+# habluetooth 10 removed a name that the Bluetooth fixture of the package above
+# patches. With it, each test fails at its setup.
+habluetooth<10; python_version >= "3.14"
 # Fails a test when code blocks the event loop (see tests/integration/conftest.py).
 blockbuster>=1.5
 
