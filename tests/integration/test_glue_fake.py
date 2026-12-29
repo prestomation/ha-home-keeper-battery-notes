@@ -1457,14 +1457,16 @@ async def test_an_unlink_keeps_a_link_the_user_added(hass: HomeAssistant) -> Non
 
 
 async def test_a_link_the_user_put_in_place_of_ours_stays(hass: HomeAssistant) -> None:
-    # The 1-link fields replace every link on the task, on each Home Keeper.
+    # The user replaces every link on the task. A Home Keeper before 0.35.0 has only the
+    # 1-link fields for this. A later one takes the ``parts`` list.
     hk = await async_setup_fake_home_keeper(hass)
     entry = await _setup_glue(hass)
     await _fire_typed_low(hass)
     theirs = await _user_part(hass, hk)
     task_id = hk.get_task_by_source(DOMAIN, device_id=DEVICE)["id"]
+    fields = {"parts": [theirs]} if HK_HAS_LINK_LIST else theirs
     await hass.services.async_call(
-        HK_DOMAIN, "set_task_consumable", {"task_id": task_id, **theirs}, blocking=True
+        HK_DOMAIN, "set_task_consumable", {"task_id": task_id, **fields}, blocking=True
     )
 
     await entry.runtime_data._reconcile_stock(FRONT_DOOR_SNAPSHOT)
