@@ -86,8 +86,10 @@ this bridge to anyone who has Battery Notes installed but hasn't added it yet.
    **[Battery Notes](https://github.com/andrew-codechimp/HA-Battery-Notes)**. Both are
    required. Each has its own entry under Settings → Devices & Services. You should see the
    **Home Keeper** entry in the sidebar before you go on.
-2. This integration is in the default HACS store. In HACS, search for **Home Keeper — Battery Notes**, install it, and restart.
+2. This integration is in the default list of Home Assistant Marketplace. Go to **Settings → Marketplace** and search for **Home Keeper — Battery Notes**, or [open it in Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=prestomation&repository=ha-home-keeper-battery-notes&category=integration). Install it and restart.
 3. Settings → Devices & Services → **Add Integration** → *Home Keeper — Battery Notes*.
+
+With Home Assistant before 2026.11, use HACS: the same link opens it there.
 
 ### Options
 
