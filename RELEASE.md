@@ -46,8 +46,8 @@ The `notify-issues` job in `release.yml` closes the loop. It reads the shipped
 version's `## [X.Y.Z]` CHANGELOG section, pulls out every `(Fixes #N)` reference, and
 for each one:
 
-- **On a beta** — comments that the fix is available for testing, with the "Show beta
-  versions" instructions, and leaves the issue **open**.
+- **On a beta** — comments that the fix is available for testing, with the "Include
+  pre-releases" instructions, and leaves the issue **open**.
 - **On a stable** — comments that it shipped, quotes the changelog bullet, and closes
   the issue as `completed`.
 
@@ -90,8 +90,8 @@ python3 ci/release-issues.py --version 0.3.0 --notes   # the release body
 Betas go through the *exact same flow* — the only difference is the version string. Use
 a PEP 440 pre-release suffix: `bN` (beta), `aN` (alpha), or `rcN` (e.g. `0.1.0b1`).
 `release.yml` recognizes the suffix and publishes the GitHub release as a
-**pre-release**, so HACS offers it only to users who enabled "Show beta versions". Cut
-the final `0.1.0` (with its own `## [0.1.0]` changelog section) when ready.
+**pre-release**, so Marketplace offers it only to users who turn on **Include
+pre-releases**. Cut the final `0.1.0` (with its own `## [0.1.0]` changelog section) when ready.
 
 > This integration requires Home Keeper's `triggered` task type (ha-home-keeper#21),
 > which shipped in Home Keeper's first stable release, **0.3.0**. Both Home Keeper
@@ -102,14 +102,14 @@ the final `0.1.0` (with its own `## [0.1.0]` changelog section) when ready.
 
 ## Preview releases (test a PR build without merging)
 
-Sometimes you want to **install and try a PR's build via HACS** before merging it —
+Sometimes you want to **install and try a PR's build via Marketplace** before merging it —
 without bumping the version or cutting a real release. Add the **`preview-release`**
 label to the PR and `preview-release.yml` builds `home_keeper_battery_notes.zip` from
 the PR head, stamps a synthetic version (`X.Y.Z.dev<pr>`) into the zip's manifest, and
 publishes an **ephemeral GitHub pre-release** with the zip attached. Install it from
-HACS: open *Home Keeper Battery Notes* → ⋮ → **Redownload**, enable **Show beta
-versions**, and pick `X.Y.Z.dev<pr>` (or download `home_keeper_battery_notes.zip` from
-the release and unzip into `config/custom_components/home_keeper_battery_notes/`).
+Home Assistant Marketplace: open *Home Keeper Battery Notes* → ⋮ → **Include
+pre-releases**, then ⋮ → **Install another version**, and install `X.Y.Z.dev<pr>`
+(or download `home_keeper_battery_notes.zip` from the release and unzip into `config/custom_components/home_keeper_battery_notes/`).
 
 - **Opt-in only** — nothing happens without the label (and only users with write
   access can label).
@@ -118,7 +118,7 @@ the release and unzip into `config/custom_components/home_keeper_battery_notes/`
   Environment; add **Required reviewers** to it (Settings → Environments) to make each
   build wait for an explicit approval.
 - **Ephemeral & low-noise** — it's a **pre-release** (`prerelease: true`), so it's
-  offered only to users who enabled *Show beta versions*; the `.dev<pr>` version sorts
+  offered only to users who turn on *Include pre-releases*; the `.dev<pr>` version sorts
   *below* the real `X.Y.Z` release so it never nags anyone as an update; it's
   re-published on each push and **deleted automatically when the PR closes**.
 
