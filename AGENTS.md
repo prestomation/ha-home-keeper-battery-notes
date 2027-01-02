@@ -4,6 +4,13 @@ This glue follows [Home Keeper's](https://github.com/prestomation/ha-home-keeper
 workflow. The rules below are the part that governs how a change becomes a release.
 Where the two repositories differ, this file wins.
 
+## Writing
+
+All English text follows the shared style guides. `Style: prestomation/style-guides`. Read
+`base/` and `oss/` at <https://github.com/prestomation/style-guides>.
+
+The ban on "not X but Y" stays, in all text, with no exception.
+
 ## Workflow
 
 - **Never push directly to `main`.** Always use a feature branch and open a PR.
